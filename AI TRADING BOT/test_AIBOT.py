@@ -1,5 +1,8 @@
+# Common-coin monitor; repeats every 10 seconds
+#cd "C:\Users\harip\OneDrive\PROJECTS\AI TRADING BOT"; & ".\.venv\Scripts\python.exe" ".\AIBOT.py"
 import io
 import unittest
+import sys
 from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -11,6 +14,7 @@ from AIBOT import (
     crossover_signal,
     ema_early_warning,
     fetch_market_snapshot,
+    parse_args,
     parse_spot_markets,
     parse_usdt_symbols,
     run_market_scan,
@@ -21,6 +25,25 @@ from AIBOT import (
     search_usdt_symbols,
     _wait_for_next_poll,
 )
+
+
+class ArgumentParsingTests(unittest.TestCase):
+    def test_no_arguments_scans_common_coins_and_repeats_every_ten_seconds(self):
+        with patch.object(sys, "argv", ["AIBOT.py"]):
+            args = parse_args()
+
+        self.assertTrue(args.loop)
+        self.assertFalse(args.all_usdt)
+        self.assertIsNone(args.symbol)
+        self.assertIn("BTC", args.coins)
+        self.assertIn("ETH", args.coins)
+        self.assertEqual(args.poll_seconds, 10.0)
+
+    def test_once_flag_runs_a_single_scan(self):
+        with patch.object(sys, "argv", ["AIBOT.py", "--once"]):
+            args = parse_args()
+
+        self.assertFalse(args.loop)
 
 
 class CrossoverSignalTests(unittest.TestCase):
