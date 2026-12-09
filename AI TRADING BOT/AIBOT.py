@@ -7,6 +7,7 @@ model. It reads public Binance spot candles and never submits real orders.
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import json
 import math
 import sys
@@ -29,6 +30,45 @@ METAL_TICKER_ALIASES = {
     "XAU": {"PAXG", "XAUT"},
     "XAG": {"KAG"},
 }
+COMMON_COIN_TICKERS = [
+    "BTC",
+    "ETH",
+    "BNB",
+    "SOL",
+    "XRP",
+    "DOGE",
+    "ADA",
+    "AVAX",
+    "LINK",
+    "DOT",
+    "LTC",
+    "SHIB",
+]
+
+
+class TerminalColor:
+    RESET = "\033[0m"
+    GREEN = "\033[92m"
+    RED = "\033[91m"
+    YELLOW = "\033[93m"
+    CYAN = "\033[96m"
+    MAGENTA = "\033[95m"
+    BOLD = "\033[1m"
+
+
+def supports_color() -> bool:
+    return hasattr(sys.stdout, "isatty") and sys.stdout.isatty()
+
+
+def color(text: str, ansi_code: str) -> str:
+    if not supports_color():
+        return text
+    return f"{ansi_code}{text}{TerminalColor.RESET}"
+
+
+def clear_screen() -> None:
+    if supports_color():
+        print("\033[H\033[2J", end="")
 
 
 class MarketDataError(RuntimeError):
@@ -315,7 +355,7 @@ def run_once(args: argparse.Namespace, portfolio: PaperPortfolio) -> None:
 
     print(
         f"{args.symbol.upper()} {args.interval} | current rate={price:.8g} | "
-        f"EMA signal={signal}"
+        f"EMA signal={color(signal, {'BUY': TerminalColor.GREEN, 'SELL': TerminalColor.RED, 'HOLD': TerminalColor.CYAN}[signal])}"
     )
     print(
         "Paper action: "
@@ -375,20 +415,34 @@ def scan_symbols(
         if warning:
             if active_alerts is None or active_alerts.get(symbol) != warning:
                 print(
-                    f"EARLY WARNING {symbol}: {warning} "
-                    "(indicator-based; not a guaranteed prediction)"
+                    color(
+                        f"EARLY WARNING {symbol}: {warning} "
+                        "(indicator-based; not a guaranteed prediction)",
+                        TerminalColor.YELLOW + TerminalColor.BOLD,
+                    )
                 )
             if active_alerts is not None:
                 active_alerts[symbol] = warning
         elif active_alerts is not None:
             active_alerts.pop(symbol, None)
         counts[signal] += 1
-        print(f"{symbol} | current rate={market.current_rate:.8g} | signal={signal}")
+        signal_ansi = {
+            "BUY": TerminalColor.GREEN,
+            "SELL": TerminalColor.RED,
+            "HOLD": TerminalColor.CYAN,
+        }[signal]
+        print(
+            f"{symbol} | current rate={market.current_rate:.8g} | "
+            f"signal={color(signal, signal_ansi)}"
+        )
 
     scanned = sum(counts.values())
     print(
-        f"Scan complete: {scanned} checked | BUY: {counts['BUY']} | "
-        f"SELL: {counts['SELL']} | HOLD: {counts['HOLD']}."
+        "Scan complete: "
+        f"{scanned} checked | "
+        f"BUY: {color(str(counts['BUY']), TerminalColor.GREEN)} | "
+        f"SELL: {color(str(counts['SELL']), TerminalColor.RED)} | "
+        f"HOLD: {color(str(counts['HOLD']), TerminalColor.CYAN)}."
     )
     if skipped:
         print(f"Skipped {skipped} pairs without enough candle history.")
@@ -444,7 +498,7 @@ def run_watchlist(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Paper-only crypto EMA crossover bot.")
-    parser.add_argument("--symbol", help="Spot symbol (default: BTCUSDT)")
+    parser.add_argument("--symbol", help="Scan one spot symbol")
     parser.add_argument(
         "--all-usdt",
         action="store_true",
@@ -481,8 +535,17 @@ def parse_args() -> argparse.Namespace:
         type=float,
         help="Exact paper stop-loss price (requires --target-price and --symbol)",
     )
-    parser.add_argument("--loop", action="store_true", help="Keep polling; simulated state lasts until exit")
-    parser.add_argument("--poll-seconds", type=float, default=60.0, help="Delay between polls in loop mode")
+    parser.add_argument(
+        "--loop",
+        action="store_true",
+        help="Keep polling continuously (default behavior)",
+    )
+    parser.add_argument(
+        "--once",
+        action="store_true",
+        help="Run only one scan and exit",
+    )
+    parser.add_argument("--poll-seconds", type=float, default=10.0, help="Delay between polls in loop mode")
     args = parser.parse_args()
 
     if args.search:
@@ -515,7 +578,8 @@ def parse_args() -> argparse.Namespace:
         if price is not None and (not math.isfinite(price) or price <= 0):
             parser.error(f"{label} must be a positive finite number")
     if not args.symbol and not args.search and not args.all_usdt and not args.coins:
-        args.symbol = "BTCUSDT"
+        args.coins = COMMON_COIN_TICKERS.copy()
+    args.loop = not args.once
     if args.interval not in VALID_INTERVALS:
         parser.error(f"Unsupported interval: {args.interval}")
     if not 1 <= args.limit <= 1000:
@@ -548,6 +612,14 @@ def main() -> int:
     try:
         while True:
             cycle_started_at = time.monotonic()
+            if args.loop:
+                clear_screen()
+                print(
+                    color(
+                        f"Crypto signal monitor - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+                        TerminalColor.BOLD + TerminalColor.CYAN,
+                    )
+                )
             if args.all_usdt:
                 run_market_scan(args)
             elif args.coins:
